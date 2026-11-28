@@ -1,9 +1,20 @@
-*.pyc
-*.png
-*.pth
-*.txt
-*.xlsx
-*.csv
-*.rar
-*.pyc
+# Python
 __pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+
+# Datasets & Experiment Outputs
+datasets/
+snapshots/
+snapshots_polyp_gen/
+*.pth
+*.pt
+*.ckpt
+*.xlsx
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
