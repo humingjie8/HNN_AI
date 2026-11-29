@@ -59,21 +59,39 @@ class HippocampalConsolidator:
     def _is_ignored(self, param_name: str) -> bool:
         return any(kw in param_name for kw in self.ignored_keywords)
 
+    @staticmethod
+    def _active_mask(flat_imp: torch.Tensor, rel_eps: float = 1e-12) -> torch.Tensor:
+        """Identify active (non-dead) parameters using a scale-invariant relative threshold."""
+        if flat_imp.numel() == 0:
+            return torch.zeros_like(flat_imp, dtype=torch.bool)
+        max_val = float(flat_imp.max().item())
+        if max_val <= 0.0:
+            return torch.zeros_like(flat_imp, dtype=torch.bool)
+        return flat_imp > (rel_eps * max_val)
+
     def _compute_quantile_score(self, imp: torch.Tensor) -> torch.Tensor:
         """Map heavy-tailed layer importance to distribution-free quantile ranks in [0, 1].
 
-        Exact/near-zero importance entries (<= eps) are pinned to rank 0 so dead weights
-        always receive the fastest decay (tau_min) without arbitrary tie-breaking.
+        Uses a scale-invariant relative threshold to isolate dead/zero weights (pinned to
+        rank 0 -> tau_min), then ranks only the active weights uniformly over [0, 1] so the
+        heterogeneous tau spectrum stays continuous without an empty mid-range gap.
         """
         flat = imp.clamp_min(0.0).reshape(-1)
         n = flat.numel()
-        if n <= 1 or float(flat.max().item()) <= self.eps:
+        if n <= 1:
             return torch.zeros_like(imp)
 
-        order = torch.argsort(flat)
-        ranks = torch.empty(n, dtype=imp.dtype, device=imp.device)
-        ranks[order] = torch.linspace(0.0, 1.0, steps=n, dtype=imp.dtype, device=imp.device)
-        ranks = torch.where(flat <= self.eps, torch.zeros_like(ranks), ranks)
+        active_idx = torch.nonzero(self._active_mask(flat), as_tuple=False).squeeze(1)
+        m = active_idx.numel()
+
+        ranks = torch.zeros(n, dtype=imp.dtype, device=imp.device)
+        if m == 1:
+            ranks[active_idx] = 1.0
+        elif m > 1:
+            order = torch.argsort(flat[active_idx])
+            ranks[active_idx[order]] = torch.linspace(
+                0.0, 1.0, steps=m, dtype=imp.dtype, device=imp.device
+            )
         return ranks.view_as(imp)
 
     def _map_to_time_constants(self, imp: torch.Tensor) -> Optional[torch.Tensor]:
@@ -240,17 +258,52 @@ class HippocampalConsolidator:
         return 0.5 * self.lambda_cl * total_loss
 
     def get_tau_stats(self) -> Dict[str, float]:
-        """Return summary statistics of parameter time constants for the latest task."""
+        """Return unweighted and importance-weighted tau summary statistics for the latest task."""
         if not self.task_memories:
             return {}
-        latest_tau = self.task_memories[-1]['tau']
-        tensors = [t.flatten() for t in latest_tau.values() if t is not None]
-        if not tensors:
-            return {'tau_mean': float('inf'), 'tau_std': 0.0, 'tau_min': float('inf'), 'tau_max': float('inf')}
-        all_tau = torch.cat(tensors)
+        latest = self.task_memories[-1]
+        latest_tau = latest['tau']
+        latest_imp = latest['importance']
+
+        total_params = 0
+        active_params = 0
+        for imp in latest_imp.values():
+            flat_imp = imp.clamp_min(0.0).reshape(-1)
+            total_params += flat_imp.numel()
+            active_params += int(self._active_mask(flat_imp).sum().item())
+        active_ratio = float(active_params) / float(max(total_params, 1))
+
+        tau_tensors = []
+        weighted_tau_sum = 0.0
+        total_imp_sum = 0.0
+        for name, tau in latest_tau.items():
+            if tau is None:
+                continue
+            flat_tau = tau.reshape(-1)
+            tau_tensors.append(flat_tau)
+            if name in latest_imp:
+                flat_imp = latest_imp[name].clamp_min(0.0).reshape(-1)
+                weighted_tau_sum += float((flat_imp * flat_tau).sum().item())
+                total_imp_sum += float(flat_imp.sum().item())
+
+        if not tau_tensors:
+            return {
+                'tau_mean': float('inf'),
+                'tau_std': 0.0,
+                'tau_eff': float('inf'),
+                'active_ratio': active_ratio,
+                'tau_min': float('inf'),
+                'tau_max': float('inf'),
+            }
+
+        all_tau = torch.cat(tau_tensors)
+        tau_mean = float(all_tau.mean().item())
+        tau_eff = (weighted_tau_sum / total_imp_sum) if total_imp_sum > 0.0 else tau_mean
         return {
-            'tau_mean': float(all_tau.mean().item()),
+            'tau_mean': tau_mean,
             'tau_std': float(all_tau.std(unbiased=False).item()),
+            'tau_eff': float(tau_eff),
+            'active_ratio': active_ratio,
             'tau_min': float(all_tau.min().item()),
             'tau_max': float(all_tau.max().item()),
         }

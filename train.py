@@ -147,7 +147,9 @@ def train(opt, data_loaders_override=None) -> str:
 
     tau_csv_path = os.path.join(save_path, 'tau_stats.csv')
     with open(tau_csv_path, 'w', newline='', encoding='utf-8') as f:
-        csv.writer(f).writerow(['task', 'task_name', 'tau_mean', 'tau_std', 'tau_min', 'tau_max'])
+        csv.writer(f).writerow([
+            'task', 'task_name', 'tau_mean', 'tau_std', 'tau_eff', 'active_ratio', 'tau_min', 'tau_max',
+        ])
 
     acc_matrix = np.full((task_num, task_num), np.nan, dtype=np.float64) if is_cls else None
     size_rates = [0.75, 1.0, 1.25] if (not is_cls and opt.model == 'pranet') else [1.0]
@@ -239,6 +241,7 @@ def train(opt, data_loaders_override=None) -> str:
                 print(
                     f'[Consolidator] Task {t} recorded ({opt.method}/{opt.importance}) | '
                     f'tau_mean={tau_stats["tau_mean"]:.3f}, tau_std={tau_stats["tau_std"]:.3f}, '
+                    f'tau_eff={tau_stats["tau_eff"]:.3f}, active={tau_stats["active_ratio"] * 100:.1f}%, '
                     f'tau_range=[{tau_stats["tau_min"]:.3f}, {tau_stats["tau_max"]:.3f}]'
                 )
                 with open(tau_csv_path, 'a', newline='', encoding='utf-8') as f:
@@ -247,6 +250,8 @@ def train(opt, data_loaders_override=None) -> str:
                         task_name,
                         tau_stats['tau_mean'],
                         tau_stats['tau_std'],
+                        tau_stats['tau_eff'],
+                        tau_stats['active_ratio'],
                         tau_stats['tau_min'],
                         tau_stats['tau_max'],
                     ])
