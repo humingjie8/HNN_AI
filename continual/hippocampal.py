@@ -24,7 +24,7 @@ class HippocampalConsolidator:
         tau_min: float = 0.5,
         tau_max: float = 20.0,
         tau_uniform: float = 2.0,
-        kappa: float = 1.0,
+        tau_gamma: float = 2.0,
         continuous_decay: bool = True,
         reconsolidation_eta: float = 0.0,
         anchor_mode: str = 'multi',
@@ -35,17 +35,17 @@ class HippocampalConsolidator:
     ):
         self.method = method
         self.lambda_cl = float(lambda_cl)
-        self.tau_min = float(tau_min)
-        self.tau_max = float(tau_max)
+        self.eps = float(eps)
+        self.tau_min = max(float(tau_min), self.eps)
+        self.tau_max = max(float(tau_max), self.tau_min)
         self.tau_uniform = float(tau_uniform)
-        self.kappa = float(kappa)
+        self.tau_gamma = max(float(tau_gamma), self.eps)
         self.continuous_decay = bool(continuous_decay)
         self.reconsolidation_eta = float(reconsolidation_eta)
         self.anchor_mode = anchor_mode
         self.norm_importance = norm_importance
         self.ignored_keywords = tuple(ignored_keywords) if ignored_keywords is not None else ()
         self.device = device or torch.device('cpu')
-        self.eps = float(eps)
 
         # Per-task episodic memories kept in CPU RAM to keep GPU memory O(1)
         # Each entry stores: {'task_id': int, 'theta': dict, 'importance': dict, 'tau': dict}
@@ -59,28 +59,22 @@ class HippocampalConsolidator:
     def _is_ignored(self, param_name: str) -> bool:
         return any(kw in param_name for kw in self.ignored_keywords)
 
-    def _compute_smooth_score(self, imp: torch.Tensor) -> torch.Tensor:
-        """Map heavy-tailed importance values in a layer smoothly into (0, 1).
+    def _compute_quantile_score(self, imp: torch.Tensor) -> torch.Tensor:
+        """Map heavy-tailed layer importance to distribution-free quantile ranks in [0, 1].
 
-        Steps:
-          1. Scale by layer mean (scale-invariant across layers & loss magnitudes).
-          2. Apply log(1 + x) compression to tame extreme outliers.
-          3. Standardize (Z-score) within the layer and pass through sigmoid(kappa * z).
+        Exact/near-zero importance entries (<= eps) are pinned to rank 0 so dead weights
+        always receive the fastest decay (tau_min) without arbitrary tie-breaking.
         """
-        if imp.numel() <= 1:
-            return torch.full_like(imp, 0.5)
+        flat = imp.clamp_min(0.0).reshape(-1)
+        n = flat.numel()
+        if n <= 1 or float(flat.max().item()) <= self.eps:
+            return torch.zeros_like(imp)
 
-        mean_val = imp.mean()
-        if mean_val <= self.eps:
-            return torch.full_like(imp, 0.5)
-
-        log_imp = torch.log1p(imp.clamp_min(0.0) / (mean_val + self.eps))
-        std_val = log_imp.std(unbiased=False)
-        if std_val <= self.eps:
-            return torch.full_like(imp, 0.5)
-
-        z = (log_imp - log_imp.mean()) / (std_val + self.eps)
-        return torch.sigmoid(self.kappa * z)
+        order = torch.argsort(flat)
+        ranks = torch.empty(n, dtype=imp.dtype, device=imp.device)
+        ranks[order] = torch.linspace(0.0, 1.0, steps=n, dtype=imp.dtype, device=imp.device)
+        ranks = torch.where(flat <= self.eps, torch.zeros_like(ranks), ranks)
+        return ranks.view_as(imp)
 
     def _map_to_time_constants(self, imp: torch.Tensor) -> Optional[torch.Tensor]:
         """Assign each parameter its memory lifetime tau_m according to `self.method`."""
@@ -91,9 +85,10 @@ class HippocampalConsolidator:
             # Uniform lifetime shared by all parameters
             return torch.full_like(imp, self.tau_uniform)
         if self.method == 'HNN':
-            # Parameter-wise heterogeneous lifetime in [tau_min, tau_max]
-            score = self._compute_smooth_score(imp)
-            return self.tau_min + (self.tau_max - self.tau_min) * score
+            # Log-space heterogeneous lifetime: tau = tau_min * (tau_max / tau_min)^(r^gamma)
+            rank = self._compute_quantile_score(imp)
+            log_ratio = math.log(self.tau_max / self.tau_min)
+            return self.tau_min * torch.exp(log_ratio * rank.pow(self.tau_gamma))
         return None
 
     def _normalize_importance_dict(self, raw_imp: Dict[str, torch.Tensor]) -> Dict[str, torch.Tensor]:
@@ -141,7 +136,7 @@ class HippocampalConsolidator:
             imp_snapshot[name] = imp_cpu
             tau_snapshot[name] = self._map_to_time_constants(imp_cpu)
             if self.method == 'HNN' and self.reconsolidation_eta > 0.0:
-                current_scores[name] = self._compute_smooth_score(imp_cpu)
+                current_scores[name] = self._compute_quantile_score(imp_cpu)
 
         # Optional inter-task reconsolidation: repeatedly important params gain longer tau
         if self.method == 'HNN' and self.reconsolidation_eta > 0.0 and self.task_memories:
@@ -267,7 +262,7 @@ class HippocampalConsolidator:
             'tau_min': self.tau_min,
             'tau_max': self.tau_max,
             'tau_uniform': self.tau_uniform,
-            'kappa': self.kappa,
+            'tau_gamma': self.tau_gamma,
             'continuous_decay': self.continuous_decay,
             'reconsolidation_eta': self.reconsolidation_eta,
             'anchor_mode': self.anchor_mode,

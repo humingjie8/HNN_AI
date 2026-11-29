@@ -47,7 +47,7 @@ Default settings for `--dataset cifar100`: `alexnet_cifar`, 20 tasks (5 classes/
 ```bash
 # R-CIFAR-100 (random 20-task split) with HNN
 python train.py --dataset cifar100 --cifar_split random --data_root ./datasets \
-    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --kappa 1.0 --lambda_cl 1e4
+    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --tau_gamma 2.0 --lambda_cl 1e4
 
 # S-CIFAR-100 (20 semantic superclasses, stronger negative transfer) with HNN
 python train.py --dataset cifar100 --cifar_split superclass --data_root ./datasets \
@@ -68,7 +68,7 @@ Default settings for `--dataset polyp`: `pranet`, 40 epochs/task, batch size 8, 
 ```bash
 # Train (switch --method among BP / EWC / Online-EWC / HNN)
 python train.py --dataset polyp --data_root /path/to/PolypGen2021_MultiCenterData_v3 \
-    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --kappa 1.0 --lambda_cl 1e5
+    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --tau_gamma 2.0 --lambda_cl 1e5
 
 # Inference & Evaluation
 python test.py --data_root /path/to/PolypGen2021_MultiCenterData_v3 \

@@ -116,7 +116,12 @@ def get_train_parser() -> argparse.ArgumentParser:
         default=2.0,
         help='Uniform time constant used by Online-EWC (decay = exp(-dt / tau_uniform))',
     )
-    parser.add_argument('--kappa', type=float, default=1.0, help='Steepness of sigmoid mapping from importance to tau')
+    parser.add_argument(
+        '--tau_gamma',
+        type=float,
+        default=2.0,
+        help='Power exponent shaping quantile-to-log-tau spectrum (higher = sparser long-memory core)',
+    )
     parser.add_argument(
         '--anchor_mode',
         type=str,
