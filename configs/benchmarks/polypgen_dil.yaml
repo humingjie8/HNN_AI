@@ -1,0 +1,43 @@
+benchmark: polypgen
+seed: 1
+device: auto
+output_root: runs
+
+data:
+  data_root: D:\data\PolypGen2021_MultiCenterData_v3
+  trainsize: 256
+  batch_size: 8
+  ratio_set: [0.8, 0.2, 0.0]
+  domain_order: null   # e.g. [data_C1, data_C2, data_C3, data_C4, data_C5, data_C6]
+  shuffle: true
+  drop_last: true
+  num_workers: 0
+  pin_memory: false
+
+model:
+  name: pranet         # choices: pranet, pranet_cl, pranet_elite, unet
+  pretrained: true
+  pretrained_path: null  # defaults to <repo>/pretrained/res2net50_v1b_26w_4s-3cf99910.pth
+  kwargs:
+    channel: 32
+
+train:
+  nepochs: 40
+  lr: 0.0001
+  optimizer: adam
+  weight_decay: 0.0
+  scheduler: step
+  decay_epoch: 30
+  decay_rate: 0.1
+  clipgrad: 0.5
+  amp: false
+  multiscale: false
+  aux_loss_weight: 1.0
+  aux_loss_weight_after_t0: 1.0
+  use_aux_fisher: false
+  eval_threshold: 0.5
+  select_by: metric
+  save_policy: all
+  save_weight_diff: true
+  skip_task0_train: false
+  shared_task0_checkpoint: ""

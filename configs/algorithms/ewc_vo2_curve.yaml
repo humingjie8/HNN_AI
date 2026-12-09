@@ -1,0 +1,11 @@
+algorithm:
+  name: ewc_vo2_curve  # alias: vo2_curve (10-curve / 2D continuous relaxation surface)
+  importance: fisher
+  lamb: 10000.0
+  vo2_mode: continuous # 'continuous' or 'discrete'
+  vo2_dt: 1.0
+  vo2_agg: sum         # 'sum' or 'mean'
+  vo2_curve_path: ""   # empty -> uses assets/vo2_curves/vo2_decay_curves_fit.json
+  half_factor: true
+  exclude_bn: false
+  randomize_rate: 0.0

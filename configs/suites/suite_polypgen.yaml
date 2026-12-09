@@ -1,0 +1,30 @@
+benchmark_config: configs/benchmarks/polypgen_dil.yaml
+
+methods:
+  - label: finetune
+    algorithm:
+      name: finetune
+  - label: ewc
+    config: configs/algorithms/ewc.yaml
+    overrides:
+      lamb: 100000.0
+      half_factor: false
+  - label: online_ewc
+    config: configs/algorithms/online_ewc.yaml
+    overrides:
+      lamb: 100000.0
+  - label: hnn_power_sum
+    config: configs/algorithms/hnn_power.yaml
+    overrides:
+      lamb_vo2: 100000.0
+      hnn_penalty: 2.0
+      agg: sum
+      half_factor: false
+  - label: ewc_vo2_curve
+    config: configs/algorithms/ewc_vo2_curve.yaml
+    overrides:
+      lamb: 100000.0
+  - label: hippocampal_tau
+    config: configs/algorithms/hippocampal_tau.yaml
+    overrides:
+      lambda_cl: 100000.0

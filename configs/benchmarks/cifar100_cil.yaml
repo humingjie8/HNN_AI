@@ -1,0 +1,36 @@
+benchmark: r_cifar100
+seed: 0
+device: auto
+output_root: runs
+
+data:
+  data_root: ./data
+  split: random        # 'random' (R-CIFAR-100) or 'superclass' (S-CIFAR-100)
+  task_num: 20
+  batch_size: 128
+  val_ratio: 0.0
+  augment: true
+  num_workers: 0
+  pin_memory: false
+  download: true
+
+model:
+  name: agsnet_cnn     # choices: agsnet_cnn, resnet18_gn, alexnet_cifar, resnet18_cifar
+  inputsize: [3, 32, 32]
+  kwargs:
+    base_nc: 32
+    hidden_dim: 128
+
+train:
+  nepochs: 40
+  lr: 0.001
+  optimizer: adamw
+  weight_decay: 0.0001
+  scheduler: cosine
+  clipgrad: 10.0
+  amp: false
+  select_by: metric    # 'metric', 'loss', or 'last'
+  save_policy: all     # 'all', 'first_last', 'milestone', 'none'
+  save_weight_diff: false
+  skip_task0_train: false
+  shared_task0_checkpoint: ""

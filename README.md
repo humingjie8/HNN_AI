@@ -1,78 +1,112 @@
-# HNN: Hippocampus-Inspired Heterogeneous-Timescale Continual Learning
+# HNN_AI — Unified Continual Learning Platform
 
-This repository implements a hippocampus-inspired continual learning paradigm (**HNN**) built on a modular, plug-and-play regularization engine (`continual/`), unified across both **visual classification (R-CIFAR-100 / S-CIFAR-100)** and **multi-center medical image segmentation (PolypGen2021)**.
+An **algorithm-centric** continual learning framework unifying:
+1. **Class / Task-Incremental Visual Classification** (`R-CIFAR-100`, `S-CIFAR-100`, plus optional `Kvasir` / `ImageNet-32` dataloaders)
+2. **Domain-Incremental Medical Image Segmentation** (`PolypGen2021` multi-center with `PraNet` / `PraNet-CL` / `PraNet-Elite` / `UNET`)
 
-## Core Idea
-
-Biological memory cells in the hippocampus encoding the **same experience** exhibit **heterogeneous time constants (decay rates)**: core memory traces decay slowly to preserve long-term stability, while less critical traces decay quickly to free capacity for new learning.
-
-Instead of freezing all parameters forever (**EWC**, $\tau = \infty$) or decaying an entire task with a single uniform rate (**Online-EWC**, $\tau_m = \tau_0$), `HippocampalConsolidator` assigns **parameter-wise heterogeneous time constants** $\tau_{k,m} \in [\tau_{\min}, \tau_{\max}]$ mapped smoothly from each parameter's importance (Fisher or MAS), dynamically updates retention $\alpha_{k,m}(\tilde{t}) = \exp(-\Delta t / \tau_{k,m})$ during training, and aggregates all historical tasks into an **$O(1)$-memory exact multi-anchor penalty**.
+Every continual learning algorithm lives in `src/algorithms/` and is completely decoupled from datasets, models, losses, and training loops — write or refine an algorithm once and evaluate it seamlessly across both CIFAR-100 and PolypGen.
 
 ---
 
-## Project Structure
+## Architecture Overview
 
 ```text
-HNN/
+E:\HNN_AI\
+├── assets/vo2_curves/              # Fitted VO2 10-curve & 2D continuous relaxation parameters
 ├── configs/
-│   └── config.py             # Unified CLI arguments for all datasets, models, and CL methods
-├── continual/                # Plug-and-play continual learning core (model- & task-agnostic)
-│   ├── importance.py         # Importance estimators: Fisher (EWC) and MAS
-│   └── hippocampal.py        # HippocampalConsolidator (BP / EWC / Online-EWC / HNN)
-├── models/
-│   ├── cifar_net.py          # Multi-head 32x32 AlexNetCIFAR & ResNet18CIFAR
-│   ├── pranet_cl.py          # Multi-head PraNet with Res2Net-50 backbone
-│   ├── res2net_v1b.py        # Res2Net backbone
-│   └── unet.py               # Multi-head depthwise-separable UNet
-├── data/
-│   ├── cifar100_dataset.py   # R-CIFAR-100 (random) & S-CIFAR-100 (20 superclasses)
-│   └── polyp_dataset.py      # Multi-center polyp segmentation DataLoaders
-├── utils/
-│   ├── losses.py             # Weighted BCE + IoU structure loss
-│   ├── metrics.py            # Segmentation metrics (Dice/IoU/MAE/S-measure/E-measure)
-│   └── common.py             # Seed, device, LR schedule, AvgMeter, CL metrics (AAC/BWT/FWT)
-├── train.py                  # Unified training entry point (--dataset & --model configurable)
-├── test.py                   # Segmentation inference & overlay visualization
-└── evaluate.py               # Segmentation quantitative evaluation & CL matrix summary
+│   ├── algorithms/                 # Algorithm & ablation YAMLs (shared across all benchmarks)
+│   ├── benchmarks/                 # cifar100_cil.yaml, polypgen_dil.yaml
+│   └── suites/                     # Shared-Task-0 fair comparison suites
+├── src/
+│   ├── algorithms/                 # Core CL algorithm library (task- & model-agnostic)
+│   │   ├── base.py                 # BaseCLAlgorithm lifecycle hooks
+│   │   ├── param_filter.py         # Exclude multi-heads / resnet.fc / optional BN layers
+│   │   ├── importance.py           # Diagonal Fisher & MAS estimators
+│   │   ├── plasticity.py           # Orthogonal LowFisherReinit plugin (attach to any algo)
+│   │   ├── baselines.py            # finetune(bp), random_init, ewc(sum/mean), online_ewc
+│   │   ├── hnn_power.py            # hnn_power (aliases: hnnv2, ewc_vo2)
+│   │   ├── hnn_rank.py             # hnn_rank  (alias: hnn)
+│   │   ├── ewc_vo2_curve.py        # ewc_vo2_curve (10-curve discrete & 2D continuous surface)
+│   │   └── variants/               # hippocampal_tau (hnn_tau), ewc_vo2_af, ewc_vo2_cpr
+│   ├── benchmarks/
+│   │   ├── base.py                 # Unified ContinualBenchmark, TaskSplit, TaskAdapter
+│   │   ├── classification/         # CIFAR-100 + AGSNetCNN / ResNet18GN32 / AlexNetCIFAR / ResNet18CIFAR
+│   │   └── segmentation/           # PolypGen + PraNet / PraNetElite / UNET + structure_loss + metrics
+│   ├── engine/
+│   │   ├── trainer.py              # Unified single-task trainer (AMP, schedulers, best-ckpt)
+│   │   ├── runner.py               # ContinualRunner & shared-Task-0 SuiteRunner
+│   │   └── metrics.py              # R[t, j] matrix, AAC, BWT, Forgetting, FWT
+│   └── utils/                      # Registry, YAML composition, seeding, checkpoint helpers
+├── scripts/
+│   ├── train.py                    # Single-method continual learning run
+│   ├── compare.py                  # Shared-Task-0 multi-method comparison suite
+│   └── eval_seg.py                 # Full PraNet metrics (Dice/IoU/MAE/Sm/Em/WFb)
+├── analysis/
+│   ├── classification/             # Grad-CAM, Loss Landscape, Fisher, t-SNE scripts
+│   ├── segmentation/               # Weight trajectory, Fisher view, Loss Landscape, HNN Notebook
+│   └── vo2_fitting/                # VO2 curve fitting notebook
+├── pretrained/                     # (.gitignore) Res2Net pretrained weights
+├── data/                           # (.gitignore) Datasets
+└── runs/                           # (.gitignore) Auto-archived experiment results
 ```
+
+---
+
+## Registered Algorithms
+
+| Name (Aliases) | Description |
+| :--- | :--- |
+| `finetune` (`bp`) | Sequential fine-tuning without regularization |
+| `random_init` | Re-initializes managed backbone weights before each new task |
+| `ewc` | Standard EWC (`agg: sum \| mean`) |
+| `online_ewc` | Uniform decay Online-EWC (`F <- gamma * F_old + F_new`) |
+| `hnn_power` (`hnnv2`, `ewc_vo2`) | Importance-selective power decay (`linear` / `exponential`, `mean` / `sum`) |
+| `hnn_rank` (`hnn`) | Rank-based linear Fisher decay (`decay_upper -> decay_floor`) |
+| `ewc_vo2_curve` (`vo2_curve`) | VO2 10-curve discrete / 2D continuous double-exponential relaxation surface |
+| `hippocampal_tau` (`hnn_tau`) | Heterogeneous time constants `tau_m in [tau_min, tau_max]` + `O(1)` multi-anchor + Fisher/MAS |
+| `ewc_vo2_af` | Auxiliary empty-net AF dual-penalty variant |
+| `ewc_vo2_cpr` | Output-entropy CPR regularized HNN variant |
+
+Any algorithm can additionally enable the orthogonal low-importance capacity-release plugin via:
+`--override algorithm.randomize_rate=0.2`
 
 ---
 
 ## Quick Start
 
-### 1. Visual Classification: CIFAR-100 (Auto-Evaluates AAC / BWT / FWT)
-
-Default settings for `--dataset cifar100`: `alexnet_cifar`, 20 tasks (5 classes/task), 20 epochs/task, batch size 64, lr `1e-3`.
-
+### 1. Single-Method Training
 ```bash
-# R-CIFAR-100 (random 20-task split) with HNN
-python train.py --dataset cifar100 --cifar_split random --data_root ./datasets \
-    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --tau_gamma 2.0 --lambda_cl 1e4
+# CIFAR-100 (R-CIFAR-100) with HNN Power Decay
+python scripts/train.py \
+  --benchmark configs/benchmarks/cifar100_cil.yaml \
+  --algorithm configs/algorithms/hnn_power.yaml
 
-# S-CIFAR-100 (20 semantic superclasses, stronger negative transfer) with HNN
-python train.py --dataset cifar100 --cifar_split superclass --data_root ./datasets \
-    --method HNN --tau_min 0.5 --tau_max 20.0 --lambda_cl 1e4
+# CIFAR-100 with VO2 2D Continuous Curve + Low-Fisher Reinit (20%)
+python scripts/train.py \
+  --benchmark configs/benchmarks/cifar100_cil.yaml \
+  --algorithm configs/algorithms/ewc_vo2_curve.yaml \
+  --override algorithm.randomize_rate=0.2 train.nepochs=30
 
-# Switch model to ResNet-18 or switch CL baselines (BP / EWC / Online-EWC)
-python train.py --dataset cifar100 --model resnet18_cifar --method Online-EWC --tau_uniform 2.0 --lambda_cl 1e4
+# PolypGen Multi-Center Domain-IL Segmentation with PraNet + HNN Power (sum)
+python scripts/train.py \
+  --benchmark configs/benchmarks/polypgen_dil.yaml \
+  --algorithm configs/algorithms/hnn_power.yaml \
+  --override data.data_root=D:\data\PolypGen2021_MultiCenterData_v3 algorithm.agg=sum algorithm.half_factor=false
 ```
 
-Outputs are automatically saved under `snapshots/<exp_name>/<method>/<timestamp>/`, including `acc_matrix.csv`, `cl_summary.csv` (`AAC`, `BWT`, `FWT`), `tau_stats.csv`, and `loss_history.csv`.
-
----
-
-### 2. Multi-Center Medical Segmentation: PolypGen2021
-
-Default settings for `--dataset polyp`: `pranet`, 40 epochs/task, batch size 8, lr `1e-4`.
-
+### 2. Fair Multi-Method Comparison (Shared Task 0 Checkpoint)
 ```bash
-# Train (switch --method among BP / EWC / Online-EWC / HNN)
-python train.py --dataset polyp --data_root /path/to/PolypGen2021_MultiCenterData_v3 \
-    --method HNN --importance fisher --tau_min 0.5 --tau_max 20.0 --tau_gamma 2.0 --lambda_cl 1e5
+# Compare all baselines & HNN variants on CIFAR-100 from the exact same Task 0 weights
+python scripts/compare.py --suite configs/suites/suite_cifar100.yaml
 
-# Inference & Evaluation
-python test.py --data_root /path/to/PolypGen2021_MultiCenterData_v3 \
-    --weights_dir snapshots/PraNet_Res2Net/HNN/<timestamp> --method HNN
-python evaluate.py --data_root /path/to/PolypGen2021_MultiCenterData_v3 \
-    --weights_dir snapshots/PraNet_Res2Net/HNN/<timestamp> --method HNN
+# Compare all baselines & HNN variants on PolypGen from the exact same Domain 0 weights
+python scripts/compare.py --suite configs/suites/suite_polypgen.yaml \
+  --override data.data_root=D:\data\PolypGen2021_MultiCenterData_v3
+```
+
+### 3. Full Quantitative Segmentation Evaluation
+```bash
+python scripts/eval_seg.py \
+  --config runs/polypgen/<run_dir>/config.yaml \
+  --ckpt_dir runs/polypgen/<run_dir>/checkpoints
 ```

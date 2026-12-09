@@ -1,0 +1,8 @@
+algorithm:
+  name: ewc
+  importance: fisher
+  lamb: 10000.0
+  agg: sum             # 'sum' or 'mean'
+  half_factor: true
+  exclude_bn: false
+  randomize_rate: 0.0  # set > 0 (e.g. 0.2) to enable LowFisherReinit plugin

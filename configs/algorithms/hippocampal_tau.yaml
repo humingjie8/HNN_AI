@@ -1,0 +1,14 @@
+algorithm:
+  name: hippocampal_tau  # alias: hnn_tau (heterogeneous tau + O(1) multi-anchor)
+  tau_mode: HNN          # 'HNN', 'EWC', 'Online-EWC', 'BP'
+  importance: fisher     # 'fisher' or 'mas'
+  lambda_cl: 10000.0
+  tau_min: 0.5
+  tau_max: 20.0
+  tau_gamma: 2.0
+  continuous_decay: true
+  reconsolidation_eta: 0.0
+  anchor_mode: multi     # 'multi' or 'last'
+  norm_importance: none  # 'none', 'layer', or 'mean'
+  exclude_bn: false
+  randomize_rate: 0.0

@@ -1,0 +1,22 @@
+benchmark_config: configs/benchmarks/cifar100_cil.yaml
+
+methods:
+  - label: finetune
+    algorithm:
+      name: finetune
+  - label: ewc
+    config: configs/algorithms/ewc.yaml
+  - label: online_ewc
+    config: configs/algorithms/online_ewc.yaml
+  - label: hnn_power
+    config: configs/algorithms/hnn_power.yaml
+  - label: hnn_power_reinit20
+    config: configs/algorithms/hnn_power.yaml
+    overrides:
+      randomize_rate: 0.2
+  - label: hnn_rank
+    config: configs/algorithms/hnn_rank.yaml
+  - label: ewc_vo2_curve
+    config: configs/algorithms/ewc_vo2_curve.yaml
+  - label: hippocampal_tau
+    config: configs/algorithms/hippocampal_tau.yaml

@@ -1,20 +1,29 @@
-# Python
+# Python caches
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.pytest_cache/
 .ipynb_checkpoints/
 
-# Datasets & Experiment Outputs
-datasets/
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Large datasets, pretrained weights, and experiment outputs
+data/
+pretrained/
+runs/
 snapshots/
-snapshots_polyp_gen/
+outputs/
 *.pth
 *.pt
 *.ckpt
-*.xlsx
+*.h5
+*.onnx
 
-# OS & Editors
+# Logs & OS files
+*.log
 .DS_Store
 Thumbs.db
-.vscode/
-.idea/

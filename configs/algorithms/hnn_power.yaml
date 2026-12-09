@@ -1,0 +1,10 @@
+algorithm:
+  name: hnn_power      # aliases: hnnv2, ewc_vo2
+  importance: fisher
+  lamb_vo2: 100000.0
+  hnn_penalty: 2.0
+  decay_method: linear # 'linear' or 'exponential'
+  agg: mean            # 'mean' (CIFAR HNNV2) or 'sum' (PraNet ewc_vo2)
+  half_factor: true
+  exclude_bn: false
+  randomize_rate: 0.0

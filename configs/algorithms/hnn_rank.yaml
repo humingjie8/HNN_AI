@@ -1,0 +1,9 @@
+algorithm:
+  name: hnn_rank       # alias: hnn (vo2_sim_kvasir rank-based linear decay)
+  importance: fisher
+  lamb_vo2: 100000.0
+  decay_upper: 0.9
+  decay_floor: 0.5
+  half_factor: true
+  exclude_bn: false
+  randomize_rate: 0.0
