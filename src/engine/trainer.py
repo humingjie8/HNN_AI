@@ -1,7 +1,7 @@
 from contextlib import nullcontext
 import os
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -27,10 +27,29 @@ class SingleTaskTrainer:
         self.step_size = int(self.cfg.get("decay_epoch", 30))
         self.step_gamma = float(self.cfg.get("decay_rate", 0.1))
         self.clipgrad = float(self.cfg.get("clipgrad", 10.0))
+        self.clip_mode = str(self.cfg.get("clip_mode", "norm")).lower()  # 'norm' or 'value'
+        self.reuse_optimizer = bool(self.cfg.get("reuse_optimizer", False))
+        self.multiscale_step_per_scale = bool(self.cfg.get("multiscale_step_per_scale", False))
+        self._shared_optimizer: Optional[torch.optim.Optimizer] = None
         self.use_amp = bool(self.cfg.get("amp", False)) and device.type == "cuda"
         self.select_by = str(self.cfg.get("select_by", "metric")).lower()  # 'metric', 'loss', 'last'
         self.quiet_epochs = bool(self.cfg.get("quiet_epochs", False))
         self.save_every_epoch = bool(self.cfg.get("save_every_epoch", False))
+
+    def _build_scheduler(self, optimizer: torch.optim.Optimizer) -> Any:
+        if self.scheduler_name == "cosine":
+            return torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=max(1, self.nepochs), eta_min=self.lr * 0.01
+            )
+        if self.scheduler_name == "step":
+            return torch.optim.lr_scheduler.StepLR(
+                optimizer, step_size=max(1, self.step_size), gamma=self.step_gamma
+            )
+        if self.scheduler_name == "exp":
+            return torch.optim.lr_scheduler.ExponentialLR(
+                optimizer, gamma=self.scheduler_factor
+            )
+        return None
 
     def _build_optimizer(self, params) -> Tuple[torch.optim.Optimizer, Any]:
         if self.optimizer_name == "adam":
@@ -42,22 +61,15 @@ class SingleTaskTrainer:
         else:
             optimizer = torch.optim.AdamW(params, lr=self.lr, weight_decay=self.weight_decay)
 
-        if self.scheduler_name == "cosine":
-            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-                optimizer, T_max=max(1, self.nepochs), eta_min=self.lr * 0.01
-            )
-        elif self.scheduler_name == "step":
-            scheduler = torch.optim.lr_scheduler.StepLR(
-                optimizer, step_size=max(1, self.step_size), gamma=self.step_gamma
-            )
-        elif self.scheduler_name == "exp":
-            scheduler = torch.optim.lr_scheduler.ExponentialLR(
-                optimizer, gamma=self.scheduler_factor
-            )
-        else:
-            scheduler = None
+        return optimizer, self._build_scheduler(optimizer)
 
-        return optimizer, scheduler
+    def _clip_grads(self, params) -> None:
+        if self.clipgrad <= 0:
+            return
+        if self.clip_mode == "value":
+            torch.nn.utils.clip_grad_value_(params, self.clipgrad)
+        else:
+            torch.nn.utils.clip_grad_norm_(params, self.clipgrad)
 
     def fit_task(
         self,
@@ -69,7 +81,18 @@ class SingleTaskTrainer:
     ) -> List[Dict[str, Any]]:
         """Train `model` on `task` for `self.nepochs`, restoring best checkpoint according to `select_by`."""
         trainable_params = adapter.get_trainable_parameters(model, task.task_id)
-        optimizer, scheduler = self._build_optimizer(trainable_params)
+        if self.reuse_optimizer:
+            if self._shared_optimizer is None:
+                all_trainable = [p for p in model.parameters() if p.requires_grad]
+                self._shared_optimizer, _ = self._build_optimizer(all_trainable)
+            optimizer = self._shared_optimizer
+            for pg in optimizer.param_groups:
+                pg["lr"] = self.lr
+            scheduler = self._build_scheduler(optimizer)
+            clip_params = [p for pg in optimizer.param_groups for p in pg["params"] if p.requires_grad]
+        else:
+            optimizer, scheduler = self._build_optimizer(trainable_params)
+            clip_params = trainable_params
         scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
         autocast_ctx = (
             torch.amp.autocast("cuda", enabled=self.use_amp)
@@ -81,6 +104,12 @@ class SingleTaskTrainer:
         best_loss = float("inf")
         best_state = get_model_state(model)
         history: List[Dict[str, Any]] = []
+
+        use_step_per_scale = (
+            self.multiscale_step_per_scale
+            and hasattr(adapter, "forward_and_loss_single_scale")
+            and len(getattr(adapter, "size_rates", (1.0,))) > 1
+        )
 
         for epoch in range(self.nepochs):
             t0 = time.perf_counter()
@@ -95,26 +124,48 @@ class SingleTaskTrainer:
                 bs = adapter.batch_size(batch)
                 algorithm.extra_train_step(task.task_id, batch, adapter)
 
-                optimizer.zero_grad(set_to_none=True)
-                with autocast_ctx:
-                    task_loss, primary_out, step_metrics = adapter.forward_and_loss(
-                        model, batch, task.task_id, self.device
-                    )
+                if use_step_per_scale:
+                    for rate in adapter.size_rates:
+                        optimizer.zero_grad(set_to_none=True)
+                        with autocast_ctx:
+                            task_loss_s, primary_out_s, step_metrics_s = adapter.forward_and_loss_single_scale(
+                                model, batch, task.task_id, self.device, rate=float(rate)
+                            )
+                        reg_loss_s = algorithm.penalty(task.task_id, outputs=primary_out_s)
+                        total_loss_s = task_loss_s.float() + reg_loss_s
+                        scaler.scale(total_loss_s).backward()
+                        if self.clipgrad > 0:
+                            scaler.unscale_(optimizer)
+                            self._clip_grads(clip_params)
+                        scaler.step(optimizer)
+                        scaler.update()
 
-                reg_loss = algorithm.penalty(task.task_id, outputs=primary_out)
-                total_loss = task_loss.float() + reg_loss
+                        if rate == 1.0:
+                            task_loss_meter.update(task_loss_s, bs)
+                            reg_loss_meter.update(reg_loss_s, bs)
+                            if adapter.main_metric_name in step_metrics_s:
+                                metric_meter.update(step_metrics_s[adapter.main_metric_name], bs)
+                else:
+                    optimizer.zero_grad(set_to_none=True)
+                    with autocast_ctx:
+                        task_loss, primary_out, step_metrics = adapter.forward_and_loss(
+                            model, batch, task.task_id, self.device
+                        )
 
-                scaler.scale(total_loss).backward()
-                if self.clipgrad > 0:
-                    scaler.unscale_(optimizer)
-                    torch.nn.utils.clip_grad_norm_(trainable_params, self.clipgrad)
-                scaler.step(optimizer)
-                scaler.update()
+                    reg_loss = algorithm.penalty(task.task_id, outputs=primary_out)
+                    total_loss = task_loss.float() + reg_loss
 
-                task_loss_meter.update(task_loss, bs)
-                reg_loss_meter.update(reg_loss, bs)
-                if adapter.main_metric_name in step_metrics:
-                    metric_meter.update(step_metrics[adapter.main_metric_name], bs)
+                    scaler.scale(total_loss).backward()
+                    if self.clipgrad > 0:
+                        scaler.unscale_(optimizer)
+                        self._clip_grads(clip_params)
+                    scaler.step(optimizer)
+                    scaler.update()
+
+                    task_loss_meter.update(task_loss, bs)
+                    reg_loss_meter.update(reg_loss, bs)
+                    if adapter.main_metric_name in step_metrics:
+                        metric_meter.update(step_metrics[adapter.main_metric_name], bs)
 
             t1 = time.perf_counter()
             val_metrics = adapter.evaluate(

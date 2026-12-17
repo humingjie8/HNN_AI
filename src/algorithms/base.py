@@ -87,7 +87,7 @@ class BaseCLAlgorithm:
         return
 
     def extra_train_step(self, task_id: int, batch, task_adapter) -> None:
-        """Optional auxiliary update per batch (e.g., empty-net in EWC-VO2-AF)."""
+        """Optional auxiliary update per batch."""
         return
 
     def penalty(self, task_id: int, outputs: Optional[torch.Tensor] = None) -> torch.Tensor:

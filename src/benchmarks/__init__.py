@@ -3,7 +3,7 @@ from typing import Any, Dict
 from src.utils.registry import BENCHMARK_REGISTRY
 
 from .base import ContinualBenchmark, TaskAdapter, TaskSplit
-from .classification import CIFAR100Benchmark
+from .classification import CIFAR100Benchmark, CLEAR100Benchmark
 from .segmentation import PolypGenBenchmark
 
 
@@ -19,6 +19,7 @@ __all__ = [
     "TaskAdapter",
     "TaskSplit",
     "CIFAR100Benchmark",
+    "CLEAR100Benchmark",
     "PolypGenBenchmark",
     "build_benchmark",
 ]

@@ -13,7 +13,7 @@ from .hnn_rank import HNNRankDecayAlgorithm
 from .importance import compute_fisher_importance, compute_mas_importance, estimate_importance
 from .param_filter import ParameterFilter
 from .plasticity import LowFisherReinitHook, randomize_smallest_fisher_params
-from .variants import EWCVO2AFAlgorithm, EWCVO2CPRAlgorithm, HippocampalTauAlgorithm
+from .variants import HippocampalTauAlgorithm
 
 
 def build_algorithm(
@@ -52,8 +52,6 @@ __all__ = [
     "HNNRankDecayAlgorithm",
     "EWCVO2CurveAlgorithm",
     "VO2DecayCurveBank",
-    "EWCVO2AFAlgorithm",
-    "EWCVO2CPRAlgorithm",
     "HippocampalTauAlgorithm",
     "build_algorithm",
 ]

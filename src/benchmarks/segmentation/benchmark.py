@@ -91,6 +91,7 @@ class PolypGenBenchmark(ContinualBenchmark):
             model_name=str(model_cfg.get("name", "pranet")),
             trainsize=int(data_cfg.get("trainsize", 256)),
             multiscale=bool(train_cfg.get("multiscale", False)),
+            multiscale_step_per_scale=bool(train_cfg.get("multiscale_step_per_scale", False)),
             aux_loss_weight=float(train_cfg.get("aux_loss_weight", 1.0)),
             aux_loss_weight_after_t0=train_cfg.get("aux_loss_weight_after_t0"),
             use_aux_fisher=bool(train_cfg.get("use_aux_fisher", False)),

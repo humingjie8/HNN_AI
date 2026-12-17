@@ -1,0 +1,42 @@
+benchmark_config: configs/benchmarks/clear100_dil.yaml
+
+methods:
+  - label: finetune
+    algorithm:
+      name: finetune
+  - label: ewc
+    config: configs/algorithms/ewc.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: online_ewc
+    config: configs/algorithms/online_ewc.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: hnn_power
+    config: configs/algorithms/hnn_power.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: hnn_power_reinit20
+    config: configs/algorithms/hnn_power.yaml
+    overrides:
+      randomize_rate: 0.2
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: hnn_rank
+    config: configs/algorithms/hnn_rank.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: ewc_vo2_curve
+    config: configs/algorithms/ewc_vo2_curve.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: hippocampal_tau
+    config: configs/algorithms/hippocampal_tau.yaml
+    overrides:
+      amp_fisher: true
+      fisher_max_samples: 2000

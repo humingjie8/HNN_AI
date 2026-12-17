@@ -1,0 +1,23 @@
+benchmark_config: configs/benchmarks/cifar100_cil.yaml
+
+methods:
+  - label: ewc
+    config: configs/algorithms/ewc.yaml
+    overrides:
+      lamb: 5000000.0
+      agg: sum
+      half_factor: true
+      importance: fisher
+      fisher_max_samples: 0
+      randomize_rate: 0.0
+  - label: ewc_vo2_curve_discrete
+    config: configs/algorithms/ewc_vo2_curve.yaml
+    overrides:
+      lamb: 5000000.0
+      vo2_mode: discrete
+      vo2_dt: 1.0
+      vo2_agg: sum
+      half_factor: true
+      importance: fisher
+      fisher_max_samples: 0
+      randomize_rate: 0.0

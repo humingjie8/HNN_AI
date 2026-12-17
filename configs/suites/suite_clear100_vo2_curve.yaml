@@ -1,0 +1,42 @@
+benchmark_config: configs/benchmarks/clear100_dil.yaml
+
+methods:
+  - label: finetune
+    algorithm:
+      name: finetune
+  - label: ewc
+    config: configs/algorithms/ewc.yaml
+    overrides:
+      lamb: 100000.0
+      agg: sum
+      half_factor: true
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: online_ewc
+    config: configs/algorithms/online_ewc.yaml
+    overrides:
+      lamb: 100000.0
+      online_ewc_gamma: 0.9
+      half_factor: true
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: ewc_vo2_curve_continuous
+    config: configs/algorithms/ewc_vo2_curve.yaml
+    overrides:
+      lamb: 100000.0
+      vo2_mode: continuous
+      vo2_dt: 1.0
+      vo2_agg: sum
+      half_factor: true
+      amp_fisher: true
+      fisher_max_samples: 2000
+  - label: ewc_vo2_curve_discrete
+    config: configs/algorithms/ewc_vo2_curve.yaml
+    overrides:
+      lamb: 100000.0
+      vo2_mode: discrete
+      vo2_dt: 1.0
+      vo2_agg: sum
+      half_factor: true
+      amp_fisher: true
+      fisher_max_samples: 2000

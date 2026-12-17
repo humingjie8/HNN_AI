@@ -13,20 +13,36 @@ ImageFile.LOAD_TRUNCATED_IMAGES = True
 class PolypDataset(data.Dataset):
     """Streaming dataset for multi-center polyp segmentation (PolypGen2021)."""
 
+    @staticmethod
+    def _norm_stem(filename: str) -> str:
+        stem = os.path.splitext(os.path.basename(filename))[0]
+        if stem.endswith("_mask"):
+            stem = stem[:-5]
+        return stem.rstrip("]")
+
     def __init__(self, image_root: str, gt_root: str, trainsize: int = 256):
         self.trainsize = int(trainsize)
         valid_exts = (".jpg", ".jpeg", ".png")
 
-        self.images = sorted(
-            os.path.join(image_root, f)
-            for f in os.listdir(image_root)
-            if f.lower().endswith(valid_exts)
+        image_files = sorted(
+            f for f in os.listdir(image_root) if f.lower().endswith(valid_exts)
         )
-        self.gts = sorted(
-            os.path.join(gt_root, f)
-            for f in os.listdir(gt_root)
+        gt_by_stem = {
+            self._norm_stem(f): os.path.join(gt_root, f)
+            for f in sorted(os.listdir(gt_root))
             if f.lower().endswith(valid_exts)
-        )
+        }
+
+        self.images: List[str] = []
+        self.gts: List[str] = []
+        for f in image_files:
+            gt_path = gt_by_stem.get(self._norm_stem(f))
+            if gt_path is not None:
+                self.images.append(os.path.join(image_root, f))
+                self.gts.append(gt_path)
+
+        if not self.images:
+            raise ValueError(f"No stem-matched image/mask pairs found in {image_root} and {gt_root}")
 
         self.filter_files()
         self.size = len(self.images)
@@ -119,15 +135,19 @@ def get_polypgen_loaders(
             ordered_pairs.append((req, name_to_pair[req]))
         pairs = ordered_pairs
 
-    train_ratio, val_ratio, _ = ratio_set
+    train_ratio, val_ratio, test_ratio = ratio_set
     dataset_loaders: List[Dict] = []
 
     for order, (name, (image_root, gt_root)) in enumerate(pairs):
         dataset = PolypDataset(image_root, gt_root, trainsize=trainsize)
         total_len = len(dataset)
         train_size = int(train_ratio * total_len)
-        val_size = int(val_ratio * total_len)
-        test_size = total_len - train_size - val_size
+        if float(test_ratio) <= 0.0:
+            val_size = total_len - train_size
+            test_size = 0
+        else:
+            val_size = int(val_ratio * total_len)
+            test_size = total_len - train_size - val_size
 
         train_set, val_set, test_set = random_split(
             dataset, [train_size, val_size, test_size], generator=generator

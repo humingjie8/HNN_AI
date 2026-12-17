@@ -1,0 +1,43 @@
+benchmark: clear100_dil
+seed: 0
+device: auto
+output_root: runs
+
+data:
+  data_root: ./data
+  train_dir: null
+  test_dir: null
+  bucket_ids: null     # null -> all common buckets [0..10]
+  img_size: 224
+  batch_size: 64
+  val_ratio: 0.1
+  augment: true
+  num_workers: 8
+  pin_memory: true
+  drop_last: false
+  max_samples_per_bucket: 0
+
+model:
+  name: resnet18       # choices: resnet18, resnet50, convnext_tiny
+  pretrained: false
+  pretrained_path: null
+  kwargs:
+    replace_bn_with_gn: false
+    gn_groups: 32
+    drop_fc: 0.0
+    freeze_backbone: false
+
+train:
+  nepochs: 20
+  lr: 0.001
+  optimizer: adamw
+  weight_decay: 0.0001
+  scheduler: cosine
+  clipgrad: 5.0
+  amp: true
+  select_by: metric    # 'metric', 'loss', or 'last'
+  eval_all_tasks: true
+  save_policy: all     # 'all', 'first_last', 'milestone', 'none'
+  save_weight_diff: false
+  skip_task0_train: false
+  shared_task0_checkpoint: ""

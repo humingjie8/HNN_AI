@@ -86,6 +86,8 @@ class ContinualRunner:
         save_every = int(train_cfg.get("save_every", 5))
         save_weight_diff = bool(train_cfg.get("save_weight_diff", False))
         eval_future_fwt = bool(train_cfg.get("eval_fwt", False))
+        eval_all_tasks = bool(train_cfg.get("eval_all_tasks", False))
+        eval_train_split = bool(train_cfg.get("eval_train_split", False))
 
         skip_task0 = bool(train_cfg.get("skip_task0_train", False))
         shared_ckpt_path = train_cfg.get("shared_task0_checkpoint", "")
@@ -94,6 +96,8 @@ class ContinualRunner:
         task_names = [t.name for t in task_list]
         perf_matrix = np.full((T, T), np.nan, dtype=np.float64)
         loss_matrix = np.full((T, T), np.nan, dtype=np.float64)
+        train_perf_matrix = np.full((T, T), np.nan, dtype=np.float64) if eval_train_split else None
+        full_perf_matrix = np.full((T, T), np.nan, dtype=np.float64) if eval_train_split else None
         all_history: List[Dict[str, Any]] = []
         diagnostics_rows: List[Dict[str, Any]] = []
 
@@ -136,8 +140,13 @@ class ContinualRunner:
             if diag:
                 diagnostics_rows.append({"task_id": t, "task_name": task.name, **diag})
 
-            # Evaluate on all tasks seen so far (and optionally next task for zero-shot FWT)
-            eval_limit = min(T, t + 2) if eval_future_fwt else (t + 1)
+            # Evaluate on all tasks seen so far (optionally next task for FWT, or all T tasks)
+            if eval_all_tasks:
+                eval_limit = T
+            elif eval_future_fwt:
+                eval_limit = min(T, t + 2)
+            else:
+                eval_limit = t + 1
             row_strs = []
             for j in range(eval_limit):
                 res = adapter.evaluate(
@@ -147,11 +156,44 @@ class ContinualRunner:
                 loss_matrix[t, j] = float(res["loss"])
                 row_strs.append(f"T{j}:{res['main_metric']:.4f}")
             avg_seen = float(np.nanmean(perf_matrix[t, : t + 1]))
+            avg_all_str = (
+                f" | AvgAll({adapter.main_metric_name})={float(np.nanmean(perf_matrix[t, :])):.4f}"
+                if eval_all_tasks
+                else ""
+            )
             print(
-                f"  >>> After Task {t} ({task.name}) | AvgSeen({adapter.main_metric_name})={avg_seen:.4f} "
-                f"| {' '.join(row_strs)}",
+                f"  >>> After Task {t} ({task.name}) | AvgSeen({adapter.main_metric_name})={avg_seen:.4f}"
+                f"{avg_all_str} | {' '.join(row_strs)}",
                 flush=True,
             )
+
+            if eval_train_split and train_perf_matrix is not None and full_perf_matrix is not None:
+                tr_row_strs = []
+                full_row_strs = []
+                for j in range(eval_limit):
+                    tr_loader = task_list[j].fisher_loader or task_list[j].train_loader
+                    tr_res = adapter.evaluate(
+                        model, tr_loader, j, self.device, use_amp=trainer.use_amp
+                    )
+                    tr_m = float(tr_res["main_metric"])
+                    te_m = float(perf_matrix[t, j])
+                    n_tr = len(getattr(tr_loader, "dataset", [])) or max(1, len(tr_loader))
+                    n_te = len(getattr(task_list[j].test_loader, "dataset", [])) or max(
+                        1, len(task_list[j].test_loader)
+                    )
+                    full_m = (tr_m * n_tr + te_m * n_te) / float(max(1, n_tr + n_te))
+                    train_perf_matrix[t, j] = tr_m
+                    full_perf_matrix[t, j] = full_m
+                    tr_row_strs.append(f"T{j}:{tr_m:.4f}")
+                    full_row_strs.append(f"T{j}:{full_m:.4f}")
+                avg_seen_tr = float(np.nanmean(train_perf_matrix[t, : t + 1]))
+                avg_seen_full = float(np.nanmean(full_perf_matrix[t, : t + 1]))
+                print(
+                    f"  >>> [Train/Full] After Task {t} ({task.name}) | "
+                    f"AvgSeenTrain={avg_seen_tr:.4f} | AvgSeenFull={avg_seen_full:.4f} | "
+                    f"Full: {' '.join(full_row_strs)}",
+                    flush=True,
+                )
 
         summary = compute_cl_summary(perf_matrix)
         summary_row = {
@@ -167,6 +209,41 @@ class ContinualRunner:
         save_matrix_csv(loss_matrix, task_names, os.path.join(output_dir, "loss_matrix.csv"))
         save_summary_csv([summary_row], os.path.join(output_dir, "cl_summary.csv"))
         save_summary_csv(all_history, os.path.join(output_dir, "train_history.csv"))
+        if eval_train_split and train_perf_matrix is not None and full_perf_matrix is not None:
+            tr_summary = compute_cl_summary(train_perf_matrix)
+            full_summary = compute_cl_summary(full_perf_matrix)
+            save_matrix_csv(
+                train_perf_matrix, task_names, os.path.join(output_dir, "train_metrics_matrix.csv")
+            )
+            save_matrix_csv(
+                full_perf_matrix, task_names, os.path.join(output_dir, "full_metrics_matrix.csv")
+            )
+            save_summary_csv(
+                [
+                    {
+                        "algorithm": algo_name,
+                        "benchmark": self.cfg.get("benchmark"),
+                        "metric": f"train_{adapter.main_metric_name}",
+                        "seed": self.seed,
+                        **tr_summary,
+                        "output_dir": output_dir,
+                    }
+                ],
+                os.path.join(output_dir, "train_cl_summary.csv"),
+            )
+            save_summary_csv(
+                [
+                    {
+                        "algorithm": algo_name,
+                        "benchmark": self.cfg.get("benchmark"),
+                        "metric": f"full_{adapter.main_metric_name}",
+                        "seed": self.seed,
+                        **full_summary,
+                        "output_dir": output_dir,
+                    }
+                ],
+                os.path.join(output_dir, "full_cl_summary.csv"),
+            )
         if diagnostics_rows:
             save_summary_csv(diagnostics_rows, os.path.join(output_dir, "diagnostics.csv"))
 

@@ -28,6 +28,7 @@ class SegmentationAdapter(TaskAdapter):
         model_name: str = "pranet",
         trainsize: int = 256,
         multiscale: bool = False,
+        multiscale_step_per_scale: bool = False,
         aux_loss_weight: float = 1.0,
         aux_loss_weight_after_t0: Optional[float] = None,
         use_aux_fisher: bool = False,
@@ -36,6 +37,7 @@ class SegmentationAdapter(TaskAdapter):
         self.model_name = model_name.lower()
         self.trainsize = int(trainsize)
         self.size_rates: Sequence[float] = (0.75, 1.0, 1.25) if multiscale else (1.0,)
+        self.multiscale_step_per_scale = bool(multiscale_step_per_scale)
         self.aux_loss_weight = float(aux_loss_weight)
         self.aux_loss_weight_after_t0 = (
             float(aux_loss_weight_after_t0)
@@ -115,6 +117,34 @@ class SegmentationAdapter(TaskAdapter):
 
         total_loss = total_loss / float(len(self.size_rates))
         return total_loss, primary_out, {"dice": dice_val, "iou": iou_val}
+
+    def forward_and_loss_single_scale(
+        self,
+        model: nn.Module,
+        batch,
+        task_id: int,
+        device: torch.device,
+        rate: float = 1.0,
+    ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Dict[str, float]]:
+        """Forward pass and segmentation loss for a single multi-scale resize rate."""
+        images, gts = batch
+        images = images.to(device, non_blocking=True)
+        gts = gts.to(device, non_blocking=True)
+
+        if rate != 1.0:
+            sz = int(round(self.trainsize * rate / 32) * 32)
+            img_s = F.interpolate(images, size=(sz, sz), mode="bilinear", align_corners=True)
+            gt_s = F.interpolate(gts, size=(sz, sz), mode="bilinear", align_corners=True)
+        else:
+            img_s, gt_s = images, gts
+
+        loss_s, head_out = self._compute_seg_loss(model, img_s, gt_s, task_id, use_aux=True)
+        if rate == 1.0:
+            with torch.no_grad():
+                dice_val, iou_val = batch_dice_iou(head_out, gt_s, threshold=self.threshold)
+        else:
+            dice_val, iou_val = 0.0, 0.0
+        return loss_s, head_out, {"dice": dice_val, "iou": iou_val}
 
     def compute_importance_loss(
         self,
